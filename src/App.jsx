@@ -36,7 +36,12 @@ const SORT_OPTIONS = [
   { id: 'sector', label: 'סקטור' },
   { id: 'platform', label: 'פלטפורמה' },
 ];
-const NO_FILTERS = { platforms: [], sectors: [], profitability: null };
+const NO_FILTERS = { platforms: [], sectors: [], profitability: null, owner: null };
+// Filter groups where only one value can be picked at a time
+const SINGLE_CHOICE_FILTERS = ['owner', 'profitability'];
+
+// Money invested for עופרי is marked by her name in the holding's note; the rest is עידן's
+const ownerOf = (h) => [h.note, h.name, h.symbol].some(field => (field || '').includes('עופרי')) ? 'ofri' : 'idan';
 
 // Shape the add/edit form resets to — kept in one place so the defaults can't drift
 const BLANK_HOLDING_FORM = {
@@ -582,10 +587,10 @@ const App = () => {
   };
 
   // 3. Complex Calculations
-  const stats = useMemo(() => {
+  const computeStats = (list) => {
     let totalInvestedILS = 0, currentTotalILS = 0, dailyChangeILS = 0, currentTotalUSD = 0, localILS = 0, foreignILS = 0;
     const sectorMap = {};
-    holdings.forEach(h => {
+    list.forEach(h => {
       const isILS = h.currency === 'ILS';
       const avgPriceCalc = isILS ? h.avgPrice / 100 : h.avgPrice;
       const investedInCurrency = h.quantity * avgPriceCalc;
@@ -619,7 +624,8 @@ const App = () => {
       geoLocal: currentTotalILS > 0 ? (localILS / currentTotalILS) * 100 : 0,
       geoForeign: currentTotalILS > 0 ? (foreignILS / currentTotalILS) * 100 : 0
     };
-  }, [holdings, usdRate, marketData]);
+  };
+  const stats = useMemo(() => computeStats(holdings), [holdings, usdRate, marketData]);
 
   // Sorting Logic
   const sortedHoldings = useMemo(() => {
@@ -674,11 +680,12 @@ const App = () => {
   }, [holdings]);
 
   const activeFilterCount =
-    filters.platforms.length + filters.sectors.length + (filters.profitability ? 1 : 0);
+    filters.platforms.length + filters.sectors.length + (filters.profitability ? 1 : 0) + (filters.owner ? 1 : 0);
 
   const visibleHoldings = useMemo(() => {
     if (activeFilterCount === 0) return sortedHoldings;
     return sortedHoldings.filter(h => {
+      if (filters.owner && ownerOf(h) !== filters.owner) return false;
       if (filters.platforms.length && !filters.platforms.includes((h.platform || '').trim())) return false;
       if (filters.sectors.length && !filters.sectors.includes((h.sector || '').trim())) return false;
       if (filters.profitability) {
@@ -692,6 +699,11 @@ const App = () => {
       return true;
     });
   }, [sortedHoldings, filters, activeFilterCount, marketData]);
+
+  // The KPIs at the top follow the active filters; the insights tab stays on the whole portfolio
+  const kpiStats = useMemo(
+    () => activeFilterCount === 0 ? stats : computeStats(visibleHoldings),
+    [stats, visibleHoldings, activeFilterCount, usdRate, marketData]);
 
   // Free-text search runs after the filters, and stays out of activeFilterCount so
   // the filter button's badge keeps counting only the filter menu's selections.
@@ -1259,30 +1271,30 @@ const App = () => {
 
             {/* Portfolio Summary Card */}
             <div className="rounded-[20px] p-5" style={{background:'#111827', border:'0.5px solid #1e293b'}}>
-              <p className="text-[10px] uppercase tracking-widest mb-1" style={{color:'#94a3b8', fontWeight:400}}>שווי תיק נוכחי</p>
+              <p className="text-[10px] uppercase tracking-widest mb-1" style={{color:'#94a3b8', fontWeight:400}}>{activeFilterCount > 0 ? 'שווי אחזקות מסוננות' : 'שווי תיק נוכחי'}</p>
               <p className="text-[32px] leading-none mb-1" style={{fontWeight:700, color:'#f8fafc', letterSpacing:'-1.5px', direction:'ltr', textAlign:'right'}}>
-                ₪{stats.currentTotalILS.toLocaleString(undefined, { maximumFractionDigits: 0 })}
+                ₪{kpiStats.currentTotalILS.toLocaleString(undefined, { maximumFractionDigits: 0 })}
               </p>
               <p className="text-[12px] mb-4" style={{color:'#64748b', direction:'ltr', textAlign:'right', fontWeight:400}}>
-                ${stats.currentTotalUSD.toLocaleString(undefined, { maximumFractionDigits: 0 })}
+                ${kpiStats.currentTotalUSD.toLocaleString(undefined, { maximumFractionDigits: 0 })}
               </p>
               <div className="flex" style={{borderTop:'0.5px solid #1e293b', paddingTop:'14px'}}>
                 <div className="flex-1">
                   <p className="text-[9px] uppercase tracking-wider mb-1.5" style={{color:'#94a3b8', fontWeight:400}}>תשואה כוללת</p>
-                  <p className="text-[14px] mb-0.5" style={{fontWeight:600, letterSpacing:'-0.3px', color: stats.totalChangePct >= 0 ? '#22c55e' : '#ef4444', direction:'ltr', textAlign:'right'}}>
-                    {stats.totalChangePct >= 0 ? '+' : '−'}₪{Math.abs(stats.totalChangeILS).toLocaleString(undefined, { maximumFractionDigits: 0 })}
+                  <p className="text-[14px] mb-0.5" style={{fontWeight:600, letterSpacing:'-0.3px', color: kpiStats.totalChangePct >= 0 ? '#22c55e' : '#ef4444', direction:'ltr', textAlign:'right'}}>
+                    {kpiStats.totalChangePct >= 0 ? '+' : '−'}₪{Math.abs(kpiStats.totalChangeILS).toLocaleString(undefined, { maximumFractionDigits: 0 })}
                   </p>
-                  <p className="text-[10px]" style={{color: stats.totalChangePct >= 0 ? '#22c55e' : '#ef4444', fontWeight:400, direction:'ltr', textAlign:'right'}}>
-                    {stats.totalChangePct >= 0 ? '+' : ''}{stats.totalChangePct.toFixed(2)}%
+                  <p className="text-[10px]" style={{color: kpiStats.totalChangePct >= 0 ? '#22c55e' : '#ef4444', fontWeight:400, direction:'ltr', textAlign:'right'}}>
+                    {kpiStats.totalChangePct >= 0 ? '+' : ''}{kpiStats.totalChangePct.toFixed(2)}%
                   </p>
                 </div>
                 <div className="flex-1 pr-4" style={{borderRight:'0.5px solid #1e293b'}}>
                   <p className="text-[9px] uppercase tracking-wider mb-1.5" style={{color:'#94a3b8', fontWeight:400}}>תשואה יומית</p>
-                  <p className="text-[14px] mb-0.5" style={{fontWeight:600, letterSpacing:'-0.3px', color: stats.dailyChangePct >= 0 ? '#22c55e' : '#ef4444', direction:'ltr', textAlign:'right'}}>
-                    {stats.dailyChangePct >= 0 ? '+' : '−'}₪{Math.abs(stats.dailyChangeILS).toLocaleString(undefined, { maximumFractionDigits: 0 })}
+                  <p className="text-[14px] mb-0.5" style={{fontWeight:600, letterSpacing:'-0.3px', color: kpiStats.dailyChangePct >= 0 ? '#22c55e' : '#ef4444', direction:'ltr', textAlign:'right'}}>
+                    {kpiStats.dailyChangePct >= 0 ? '+' : '−'}₪{Math.abs(kpiStats.dailyChangeILS).toLocaleString(undefined, { maximumFractionDigits: 0 })}
                   </p>
-                  <p className="text-[10px]" style={{color: stats.dailyChangePct >= 0 ? '#22c55e' : '#ef4444', fontWeight:400, direction:'ltr', textAlign:'right'}}>
-                    {stats.dailyChangePct >= 0 ? '+' : ''}{stats.dailyChangePct.toFixed(2)}%
+                  <p className="text-[10px]" style={{color: kpiStats.dailyChangePct >= 0 ? '#22c55e' : '#ef4444', fontWeight:400, direction:'ltr', textAlign:'right'}}>
+                    {kpiStats.dailyChangePct >= 0 ? '+' : ''}{kpiStats.dailyChangePct.toFixed(2)}%
                   </p>
                 </div>
               </div>
@@ -1304,8 +1316,12 @@ const App = () => {
                   {isFilterMenuOpen && (
                     <>
                       <div className="fixed inset-0 z-10" onClick={() => setIsFilterMenuOpen(false)} />
-                      <div className="absolute left-0 top-full mt-2 w-56 rounded-xl z-20 py-1.5 max-h-[60vh] overflow-y-auto animate-in fade-in zoom-in-95" style={{background:'#1e293b', border:'0.5px solid #334155'}}>
+                      <div className="absolute left-0 top-full mt-2 w-56 rounded-xl z-20 py-1.5 max-h-[45vh] overflow-y-auto animate-in fade-in zoom-in-95" style={{background:'#1e293b', border:'0.5px solid #334155'}}>
                         {[
+                          { key: 'owner', title: 'של מי', items: [
+                            { value: 'idan', label: 'עידן' },
+                            { value: 'ofri', label: 'עופרי' },
+                          ] },
                           { key: 'profitability', title: 'רווחיות', items: [
                             { value: 'profit', label: 'אחזקות רווחיות' },
                             { value: 'loss', label: 'אחזקות לא רווחיות' },
@@ -1316,13 +1332,14 @@ const App = () => {
                           <div key={group.key}>
                             <p className="px-4 pt-2 pb-1 text-[9px] uppercase tracking-wider" style={{color:'#64748b', fontWeight:400}}>{group.title}</p>
                             {group.items.map(item => {
-                              const isActive = group.key === 'profitability'
-                                ? filters.profitability === item.value
+                              const isSingle = SINGLE_CHOICE_FILTERS.includes(group.key);
+                              const isActive = isSingle
+                                ? filters[group.key] === item.value
                                 : filters[group.key].includes(item.value);
                               return (
                                 <button key={item.value}
-                                  onClick={() => group.key === 'profitability'
-                                    ? setFilters(prev => ({ ...prev, profitability: prev.profitability === item.value ? null : item.value }))
+                                  onClick={() => isSingle
+                                    ? setFilters(prev => ({ ...prev, [group.key]: prev[group.key] === item.value ? null : item.value }))
                                     : toggleFilterValue(group.key, item.value)}
                                   className="w-full flex items-center justify-between gap-2 px-4 py-2 text-[12px]"
                                   style={{color: isActive ? '#3b82f6' : '#94a3b8', fontWeight: isActive ? 600 : 400}}>
